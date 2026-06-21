@@ -1,0 +1,138 @@
+{
+  "name": "PL_Ingest_PatientEncounters",
+  "properties": {
+    "description": "Ingests patient encounter CSV files from source landing zone into SQL Server staging, then loads to fact_patient_encounters with data quality checks.",
+    "activities": [
+      {
+        "name": "Copy_Patients_CSV_to_Staging",
+        "type": "Copy",
+        "dependsOn": [],
+        "policy": { "timeout": "0.01:00:00", "retry": 2 },
+        "typeProperties": {
+          "source": {
+            "type": "DelimitedTextSource",
+            "storeSettings": { "type": "AzureBlobStorageReadSettings", "recursive": false },
+            "formatSettings": { "type": "DelimitedTextReadSettings", "skipLineCount": 0 }
+          },
+          "sink": {
+            "type": "SqlServerSink",
+            "writeBehavior": "insert",
+            "sqlWriterUseTableLock": false,
+            "tableOption": "autoCreate"
+          },
+          "enableStaging": false,
+          "translator": { "type": "TabularTranslator", "typeConversion": true }
+        },
+        "inputs":  [{ "referenceName": "DS_CSV_Patients",   "type": "DatasetReference" }],
+        "outputs": [{ "referenceName": "DS_SQL_Stg_Patients","type": "DatasetReference" }]
+      },
+      {
+        "name": "DataQuality_Check_Patients",
+        "type": "Lookup",
+        "dependsOn": [
+          { "activity": "Copy_Patients_CSV_to_Staging", "dependencyConditions": ["Succeeded"] }
+        ],
+        "typeProperties": {
+          "source": {
+            "type": "SqlServerSource",
+            "sqlReaderQuery": "SELECT COUNT(*) AS total_rows, SUM(CASE WHEN patient_id IS NULL THEN 1 ELSE 0 END) AS null_mrn, SUM(CASE WHEN risk_score < 0 OR risk_score > 5 THEN 1 ELSE 0 END) AS invalid_risk FROM stg_patients",
+            "queryTimeout": "02:00:00"
+          },
+          "dataset": { "referenceName": "DS_SQL_Stg_Patients", "type": "DatasetReference" }
+        }
+      },
+      {
+        "name": "If_DQ_Passed",
+        "type": "IfCondition",
+        "dependsOn": [
+          { "activity": "DataQuality_Check_Patients", "dependencyConditions": ["Succeeded"] }
+        ],
+        "typeProperties": {
+          "expression": {
+            "value": "@and(equals(activity('DataQuality_Check_Patients').output.firstRow.null_mrn, 0), equals(activity('DataQuality_Check_Patients').output.firstRow.invalid_risk, 0))",
+            "type": "Expression"
+          },
+          "ifTrueActivities": [
+            {
+              "name": "Load_Patients_to_Dim",
+              "type": "SqlServerStoredProcedure",
+              "typeProperties": {
+                "storedProcedureName": "[dbo].[usp_Load_dim_patient]"
+              },
+              "linkedServiceName": { "referenceName": "LS_SQLServer_HealthcareDB", "type": "LinkedServiceReference" }
+            }
+          ],
+          "ifFalseActivities": [
+            {
+              "name": "Send_DQ_Failure_Alert",
+              "type": "WebActivity",
+              "typeProperties": {
+                "url": "https://prod-xx.eastus.logic.azure.com/workflows/your-logic-app-url",
+                "method": "POST",
+                "body": {
+                  "message": "Patient data quality check FAILED. Pipeline: PL_Ingest_PatientEncounters",
+                  "pipeline_run_id": "@pipeline().RunId",
+                  "timestamp": "@utcnow()"
+                }
+              }
+            }
+          ]
+        }
+      },
+      {
+        "name": "Copy_Encounters_CSV_to_Staging",
+        "type": "Copy",
+        "dependsOn": [
+          { "activity": "If_DQ_Passed", "dependencyConditions": ["Succeeded"] }
+        ],
+        "typeProperties": {
+          "source": {
+            "type": "DelimitedTextSource",
+            "storeSettings": { "type": "AzureBlobStorageReadSettings", "recursive": false }
+          },
+          "sink": {
+            "type": "SqlServerSink",
+            "preCopyScript": "TRUNCATE TABLE stg_encounters",
+            "writeBehavior": "insert"
+          }
+        },
+        "inputs":  [{ "referenceName": "DS_CSV_Encounters",    "type": "DatasetReference" }],
+        "outputs": [{ "referenceName": "DS_SQL_Stg_Encounters", "type": "DatasetReference" }]
+      },
+      {
+        "name": "Load_Encounters_to_Fact",
+        "type": "SqlServerStoredProcedure",
+        "dependsOn": [
+          { "activity": "Copy_Encounters_CSV_to_Staging", "dependencyConditions": ["Succeeded"] }
+        ],
+        "typeProperties": {
+          "storedProcedureName": "[dbo].[usp_Load_fact_patient_encounters]"
+        },
+        "linkedServiceName": { "referenceName": "LS_SQLServer_HealthcareDB", "type": "LinkedServiceReference" }
+      },
+      {
+        "name": "Log_Pipeline_Success",
+        "type": "SqlServerStoredProcedure",
+        "dependsOn": [
+          { "activity": "Load_Encounters_to_Fact", "dependencyConditions": ["Succeeded"] }
+        ],
+        "typeProperties": {
+          "storedProcedureName": "[dbo].[usp_Log_PipelineRun]",
+          "storedProcedureParameters": {
+            "pipeline_name": { "value": "PL_Ingest_PatientEncounters", "type": "String" },
+            "run_id":        { "value": "@pipeline().RunId",            "type": "String" },
+            "status":        { "value": "Success",                      "type": "String" },
+            "rows_loaded":   { "value": "@activity('Copy_Encounters_CSV_to_Staging').output.rowsCopied", "type": "Int32" }
+          }
+        },
+        "linkedServiceName": { "referenceName": "LS_SQLServer_HealthcareDB", "type": "LinkedServiceReference" }
+      }
+    ],
+    "parameters": {
+      "source_folder": { "type": "string", "defaultValue": "raw/encounters/" },
+      "load_date":     { "type": "string", "defaultValue": "@formatDateTime(utcnow(), 'yyyy-MM-dd')" }
+    },
+    "annotations": ["Healthcare", "Encounters", "Daily"],
+    "lastPublishTime": "2024-06-01T00:00:00Z"
+  }
+}

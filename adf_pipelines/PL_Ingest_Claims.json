@@ -1,0 +1,91 @@
+{
+  "name": "PL_Ingest_Claims",
+  "properties": {
+    "description": "Ingests insurance claims data from payer CSV exports into SQL Server. Includes denial reason enrichment, AR aging bucket calculation, and duplicate claim detection.",
+    "activities": [
+      {
+        "name": "Copy_Claims_to_Staging",
+        "type": "Copy",
+        "dependsOn": [],
+        "policy": { "timeout": "0.01:30:00", "retry": 3, "retryIntervalInSeconds": 60 },
+        "typeProperties": {
+          "source": {
+            "type": "DelimitedTextSource",
+            "storeSettings": { "type": "AzureBlobStorageReadSettings", "recursive": true, "wildcardFileName": "claims_*.csv" },
+            "formatSettings": { "type": "DelimitedTextReadSettings" }
+          },
+          "sink": {
+            "type": "SqlServerSink",
+            "preCopyScript": "TRUNCATE TABLE stg_claims",
+            "writeBehavior": "insert",
+            "sqlWriterUseTableLock": true
+          },
+          "enableStaging": false
+        },
+        "inputs":  [{ "referenceName": "DS_CSV_Claims",    "type": "DatasetReference" }],
+        "outputs": [{ "referenceName": "DS_SQL_Stg_Claims", "type": "DatasetReference" }]
+      },
+      {
+        "name": "Detect_Duplicate_Claims",
+        "type": "Lookup",
+        "dependsOn": [
+          { "activity": "Copy_Claims_to_Staging", "dependencyConditions": ["Succeeded"] }
+        ],
+        "typeProperties": {
+          "source": {
+            "type": "SqlServerSource",
+            "sqlReaderQuery": "SELECT COUNT(*) AS duplicate_count FROM ( SELECT claim_id, COUNT(*) AS cnt FROM stg_claims GROUP BY claim_id HAVING COUNT(*) > 1 ) dups"
+          },
+          "dataset": { "referenceName": "DS_SQL_Stg_Claims", "type": "DatasetReference" }
+        }
+      },
+      {
+        "name": "Enrich_AR_Aging_Buckets",
+        "type": "SqlServerStoredProcedure",
+        "dependsOn": [
+          { "activity": "Detect_Duplicate_Claims", "dependencyConditions": ["Succeeded"] }
+        ],
+        "typeProperties": {
+          "storedProcedureName": "[dbo].[usp_Enrich_Claims_ARBuckets]",
+          "storedProcedureParameters": {
+            "as_of_date": { "value": "@formatDateTime(utcnow(), 'yyyy-MM-dd')", "type": "String" }
+          }
+        },
+        "linkedServiceName": { "referenceName": "LS_SQLServer_HealthcareDB", "type": "LinkedServiceReference" }
+      },
+      {
+        "name": "Load_Claims_to_Fact",
+        "type": "SqlServerStoredProcedure",
+        "dependsOn": [
+          { "activity": "Enrich_AR_Aging_Buckets", "dependencyConditions": ["Succeeded"] }
+        ],
+        "typeProperties": {
+          "storedProcedureName": "[dbo].[usp_Load_fact_claims]"
+        },
+        "linkedServiceName": { "referenceName": "LS_SQLServer_HealthcareDB", "type": "LinkedServiceReference" }
+      },
+      {
+        "name": "Refresh_PowerBI_Dataset",
+        "type": "WebActivity",
+        "dependsOn": [
+          { "activity": "Load_Claims_to_Fact", "dependencyConditions": ["Succeeded"] }
+        ],
+        "typeProperties": {
+          "url": "https://api.powerbi.com/v1.0/myorg/groups/{workspace_id}/datasets/{dataset_id}/refreshes",
+          "method": "POST",
+          "authentication": {
+            "type": "MSI",
+            "resource": "https://analysis.windows.net/powerbi/api"
+          },
+          "body": { "notifyOption": "MailOnFailure" }
+        }
+      }
+    ],
+    "parameters": {
+      "source_folder":  { "type": "string", "defaultValue": "raw/claims/" },
+      "payer_id_filter":{ "type": "string", "defaultValue": "ALL" }
+    },
+    "annotations": ["Healthcare", "Claims", "RevenuceCycle", "Daily"],
+    "lastPublishTime": "2024-06-01T00:00:00Z"
+  }
+}

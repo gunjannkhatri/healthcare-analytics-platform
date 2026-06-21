@@ -1,0 +1,502 @@
+-- ============================================================
+-- Healthcare Operations Intelligence Platform
+-- DAX Measures Catalog
+-- Paste these into Power BI Desktop > New Measure
+-- Organized by Dashboard Page / Category
+-- ============================================================
+
+
+-- ============================================================
+-- TABLE: _Measures_Executive  (create a blank table for measures)
+-- ============================================================
+
+
+-- ────────────────────────────────────────────────────────────
+-- SECTION 1: CORE VOLUME MEASURES
+-- ────────────────────────────────────────────────────────────
+
+Total Encounters =
+COUNTROWS(fact_patient_encounters)
+
+Total Inpatient Admissions =
+CALCULATE(
+    COUNTROWS(fact_patient_encounters),
+    fact_patient_encounters[encounter_type] = "Inpatient"
+)
+
+Total Outpatient Visits =
+CALCULATE(
+    COUNTROWS(fact_patient_encounters),
+    fact_patient_encounters[encounter_type] = "Outpatient"
+)
+
+Total ED Visits =
+CALCULATE(
+    COUNTROWS(fact_patient_encounters),
+    fact_patient_encounters[encounter_type] = "Emergency"
+)
+
+Total Unique Patients =
+DISTINCTCOUNT(fact_patient_encounters[patient_key])
+
+Total Providers =
+DISTINCTCOUNT(fact_patient_encounters[provider_key])
+
+
+-- ────────────────────────────────────────────────────────────
+-- SECTION 2: TIME INTELLIGENCE
+-- ────────────────────────────────────────────────────────────
+
+Encounters MoM % Change =
+VAR CurrentMonth = [Total Encounters]
+VAR PriorMonth =
+    CALCULATE(
+        [Total Encounters],
+        DATEADD(dim_date[full_date], -1, MONTH)
+    )
+RETURN
+    DIVIDE(CurrentMonth - PriorMonth, PriorMonth)
+
+Encounters YoY % Change =
+VAR CurrentYear = [Total Encounters]
+VAR PriorYear =
+    CALCULATE(
+        [Total Encounters],
+        DATEADD(dim_date[full_date], -1, YEAR)
+    )
+RETURN
+    DIVIDE(CurrentYear - PriorYear, PriorYear)
+
+Encounters YTD =
+TOTALYTD(
+    [Total Encounters],
+    dim_date[full_date]
+)
+
+Encounters Rolling 12M =
+CALCULATE(
+    [Total Encounters],
+    DATESINPERIOD(
+        dim_date[full_date],
+        LASTDATE(dim_date[full_date]),
+        -12,
+        MONTH
+    )
+)
+
+Revenue YTD =
+TOTALYTD(
+    [Total Revenue Collected],
+    dim_date[full_date]
+)
+
+Revenue Rolling 12M =
+CALCULATE(
+    [Total Revenue Collected],
+    DATESINPERIOD(
+        dim_date[full_date],
+        LASTDATE(dim_date[full_date]),
+        -12,
+        MONTH
+    )
+)
+
+
+-- ────────────────────────────────────────────────────────────
+-- SECTION 3: CLINICAL QUALITY MEASURES
+-- ────────────────────────────────────────────────────────────
+
+30-Day Readmission Rate =
+DIVIDE(
+    CALCULATE(
+        COUNTROWS(fact_patient_encounters),
+        fact_patient_encounters[is_readmission_30day] = 1
+    ),
+    [Total Inpatient Admissions]
+)
+
+90-Day Readmission Rate =
+DIVIDE(
+    CALCULATE(
+        COUNTROWS(fact_patient_encounters),
+        fact_patient_encounters[is_readmission_90day] = 1
+    ),
+    [Total Inpatient Admissions]
+)
+
+Readmissions 30-Day =
+CALCULATE(
+    COUNTROWS(fact_patient_encounters),
+    fact_patient_encounters[is_readmission_30day] = 1
+)
+
+Avg Length of Stay (Days) =
+AVERAGEX(
+    FILTER(
+        fact_patient_encounters,
+        fact_patient_encounters[encounter_type] = "Inpatient"
+            && NOT ISBLANK(fact_patient_encounters[length_of_stay_days])
+    ),
+    fact_patient_encounters[length_of_stay_days]
+)
+
+Avg ED Wait Time (Minutes) =
+AVERAGEX(
+    FILTER(
+        fact_patient_encounters,
+        fact_patient_encounters[encounter_type] = "Emergency"
+            && NOT ISBLANK(fact_patient_encounters[ed_wait_minutes])
+    ),
+    fact_patient_encounters[ed_wait_minutes]
+)
+
+Avg ED Length of Stay (Minutes) =
+AVERAGEX(
+    FILTER(
+        fact_patient_encounters,
+        NOT ISBLANK(fact_patient_encounters[ed_los_minutes])
+    ),
+    fact_patient_encounters[ed_los_minutes]
+)
+
+Preventable Admissions Rate =
+DIVIDE(
+    CALCULATE(
+        COUNTROWS(fact_patient_encounters),
+        fact_patient_encounters[is_preventable_admission] = 1
+    ),
+    [Total Inpatient Admissions]
+)
+
+Avg Patient Satisfaction Score =
+AVERAGEX(
+    FILTER(
+        fact_patient_encounters,
+        NOT ISBLANK(fact_patient_encounters[patient_satisfaction_score])
+    ),
+    fact_patient_encounters[patient_satisfaction_score]
+)
+
+Patient Satisfaction ≥ 8 Rate =
+DIVIDE(
+    CALCULATE(
+        COUNTROWS(fact_patient_encounters),
+        fact_patient_encounters[patient_satisfaction_score] >= 8
+    ),
+    CALCULATE(
+        COUNTROWS(fact_patient_encounters),
+        NOT ISBLANK(fact_patient_encounters[patient_satisfaction_score])
+    )
+)
+
+Would Recommend Rate =
+DIVIDE(
+    CALCULATE(
+        COUNTROWS(fact_patient_encounters),
+        fact_patient_encounters[would_recommend] = 1
+    ),
+    CALCULATE(
+        COUNTROWS(fact_patient_encounters),
+        NOT ISBLANK(fact_patient_encounters[would_recommend])
+    )
+)
+
+Avg Severity Score =
+AVERAGEX(
+    FILTER(fact_patient_encounters, NOT ISBLANK(fact_patient_encounters[severity_score])),
+    fact_patient_encounters[severity_score]
+)
+
+High Severity Case Rate =
+DIVIDE(
+    CALCULATE(
+        COUNTROWS(fact_patient_encounters),
+        fact_patient_encounters[severity_score] >= 3
+    ),
+    [Total Encounters]
+)
+
+
+-- ────────────────────────────────────────────────────────────
+-- SECTION 4: REVENUE CYCLE MEASURES
+-- ────────────────────────────────────────────────────────────
+
+Total Billed Amount =
+SUM(fact_patient_encounters[billed_amount])
+
+Total Allowed Amount =
+SUM(fact_patient_encounters[allowed_amount])
+
+Total Revenue Collected =
+SUM(fact_patient_encounters[paid_amount])
+
+Total Patient Responsibility =
+SUM(fact_patient_encounters[patient_responsibility])
+
+Avg Revenue Per Encounter =
+DIVIDE(
+    [Total Revenue Collected],
+    [Total Encounters]
+)
+
+Avg Revenue Per Inpatient =
+DIVIDE(
+    CALCULATE(
+        [Total Revenue Collected],
+        fact_patient_encounters[encounter_type] = "Inpatient"
+    ),
+    [Total Inpatient Admissions]
+)
+
+Collection Rate =
+DIVIDE(
+    [Total Revenue Collected],
+    [Total Billed Amount]
+)
+
+Net Collection Rate =
+DIVIDE(
+    [Total Revenue Collected],
+    [Total Allowed Amount]
+)
+
+Contractual Adjustment Amount =
+[Total Billed Amount] - [Total Allowed Amount]
+
+-- Claims Measures
+Total Claims =
+COUNTROWS(fact_claims)
+
+Total Claims Billed =
+SUM(fact_claims[billed_amount])
+
+Total Claims Paid =
+SUM(fact_claims[paid_amount])
+
+Claim Denial Rate =
+DIVIDE(
+    CALCULATE(
+        COUNTROWS(fact_claims),
+        fact_claims[claim_status] = "Denied"
+    ),
+    [Total Claims]
+)
+
+Denied Claims Count =
+CALCULATE(
+    COUNTROWS(fact_claims),
+    fact_claims[claim_status] = "Denied"
+)
+
+Denied Claims Amount =
+CALCULATE(
+    SUM(fact_claims[billed_amount]),
+    fact_claims[claim_status] = "Denied"
+)
+
+Clean Claim Rate =
+DIVIDE(
+    CALCULATE(
+        COUNTROWS(fact_claims),
+        fact_claims[is_clean_claim] = 1
+    ),
+    [Total Claims]
+)
+
+Appeal Rate =
+DIVIDE(
+    CALCULATE(
+        COUNTROWS(fact_claims),
+        fact_claims[is_appealed] = 1
+    ),
+    [Denied Claims Count]
+)
+
+Avg Days to Adjudicate =
+AVERAGEX(
+    FILTER(fact_claims, NOT ISBLANK(fact_claims[days_to_adjudicate])),
+    fact_claims[days_to_adjudicate]
+)
+
+AR 90+ Days Amount =
+CALCULATE(
+    SUM(fact_claims[billed_amount]),
+    fact_claims[ar_aging_bucket] = "90+"
+)
+
+AR 90+ Days Rate =
+DIVIDE(
+    [AR 90+ Days Amount],
+    [Total Claims Billed]
+)
+
+Medical Loss Ratio (MLR) =
+-- Claims paid as % of premium equivalent (billed amount)
+DIVIDE(
+    [Total Claims Paid],
+    [Total Claims Billed]
+)
+
+
+-- ────────────────────────────────────────────────────────────
+-- SECTION 5: WORKFORCE / STAFFING MEASURES
+-- ────────────────────────────────────────────────────────────
+
+Total Shifts Worked =
+COUNTROWS(fact_staffing)
+
+Total Scheduled Hours =
+SUM(fact_staffing[scheduled_hours])
+
+Total Actual Hours =
+SUM(fact_staffing[actual_hours])
+
+Total Overtime Hours =
+SUM(fact_staffing[overtime_hours])
+
+Overtime Rate =
+DIVIDE(
+    [Total Overtime Hours],
+    [Total Actual Hours]
+)
+
+Total Labor Cost =
+SUM(fact_staffing[total_labor_cost])
+
+Avg Labor Cost Per Shift =
+DIVIDE(
+    [Total Labor Cost],
+    [Total Shifts Worked]
+)
+
+Staff Utilization Rate =
+DIVIDE(
+    [Total Actual Hours],
+    [Total Scheduled Hours]
+)
+
+Patients Per Provider Per Day =
+DIVIDE(
+    SUM(fact_staffing[patients_seen]),
+    COUNTROWS(fact_staffing)
+)
+
+Agency Staff Rate =
+DIVIDE(
+    CALCULATE(
+        COUNTROWS(fact_staffing),
+        fact_staffing[is_agency_staff] = 1
+    ),
+    [Total Shifts Worked]
+)
+
+Call-Off Rate =
+DIVIDE(
+    CALCULATE(
+        COUNTROWS(fact_staffing),
+        fact_staffing[is_called_off] = 1
+    ),
+    [Total Shifts Worked]
+)
+
+Staff to Patient Ratio =
+DIVIDE(
+    DISTINCTCOUNT(fact_staffing[provider_key]),
+    [Total Unique Patients]
+)
+
+
+-- ────────────────────────────────────────────────────────────
+-- SECTION 6: PATIENT POPULATION / RISK MEASURES
+-- ────────────────────────────────────────────────────────────
+
+High Risk Patients =
+CALCULATE(
+    COUNTROWS(dim_patient),
+    dim_patient[risk_score] >= 3.0
+)
+
+High Risk Patient Rate =
+DIVIDE(
+    [High Risk Patients],
+    COUNTROWS(dim_patient)
+)
+
+Avg Patient Risk Score =
+AVERAGE(dim_patient[risk_score])
+
+Patients with Chronic Conditions =
+CALCULATE(
+    COUNTROWS(dim_patient),
+    dim_patient[chronic_condition_count] >= 1
+)
+
+Chronic Condition Prevalence =
+DIVIDE(
+    [Patients with Chronic Conditions],
+    COUNTROWS(dim_patient)
+)
+
+Diabetic Patient Count =
+CALCULATE(
+    COUNTROWS(dim_patient),
+    dim_patient[has_diabetes] = 1
+)
+
+Hypertensive Patient Count =
+CALCULATE(
+    COUNTROWS(dim_patient),
+    dim_patient[has_hypertension] = 1
+)
+
+Complex Patients (3+ Conditions) =
+CALCULATE(
+    COUNTROWS(dim_patient),
+    dim_patient[chronic_condition_count] >= 3
+)
+
+
+-- ────────────────────────────────────────────────────────────
+-- SECTION 7: DYNAMIC TITLES & FORMATTING HELPERS
+-- ────────────────────────────────────────────────────────────
+
+Selected Facility Label =
+IF(
+    ISFILTERED(dim_facility[facility_name]),
+    SELECTEDVALUE(dim_facility[facility_name], "Multiple Facilities"),
+    "All Facilities"
+)
+
+Selected Period Label =
+IF(
+    ISFILTERED(dim_date[year_month]),
+    SELECTEDVALUE(dim_date[year_month], "Multiple Periods"),
+    "All Periods"
+)
+
+Denial Rate Traffic Light =
+SWITCH(
+    TRUE(),
+    [Claim Denial Rate] > 0.15, "🔴 High",
+    [Claim Denial Rate] > 0.08, "🟡 Medium",
+    "🟢 Low"
+)
+
+Readmission Traffic Light =
+SWITCH(
+    TRUE(),
+    [30-Day Readmission Rate] > 0.20, "🔴 Critical",
+    [30-Day Readmission Rate] > 0.12, "🟡 Watch",
+    "🟢 Good"
+)
+
+LOS vs Benchmark =
+VAR Actual = [Avg Length of Stay (Days)]
+VAR Benchmark = 4.5  -- National average benchmark
+RETURN
+    SWITCH(
+        TRUE(),
+        Actual > Benchmark * 1.2, "🔴 Above Benchmark",
+        Actual > Benchmark,       "🟡 Slightly Above",
+        "🟢 At or Below Benchmark"
+    )

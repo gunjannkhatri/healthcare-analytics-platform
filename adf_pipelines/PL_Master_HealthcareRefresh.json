@@ -1,0 +1,106 @@
+{
+  "name": "PL_Master_HealthcareRefresh",
+  "properties": {
+    "description": "Master orchestration pipeline. Runs all child pipelines in dependency order: dims first, then facts, then triggers Power BI refresh. Scheduled daily at 2:00 AM EST.",
+    "activities": [
+      {
+        "name": "Load_Reference_Dimensions",
+        "type": "ExecutePipeline",
+        "dependsOn": [],
+        "typeProperties": {
+          "pipeline": { "referenceName": "PL_Ingest_ReferenceDims", "type": "PipelineReference" },
+          "waitOnCompletion": true
+        }
+      },
+      {
+        "name": "Load_Patients_and_Providers",
+        "type": "ExecutePipeline",
+        "dependsOn": [
+          { "activity": "Load_Reference_Dimensions", "dependencyConditions": ["Succeeded"] }
+        ],
+        "typeProperties": {
+          "pipeline": { "referenceName": "PL_Ingest_PatientEncounters", "type": "PipelineReference" },
+          "waitOnCompletion": true
+        }
+      },
+      {
+        "name": "Load_Claims_Parallel",
+        "type": "ExecutePipeline",
+        "dependsOn": [
+          { "activity": "Load_Patients_and_Providers", "dependencyConditions": ["Succeeded"] }
+        ],
+        "typeProperties": {
+          "pipeline": { "referenceName": "PL_Ingest_Claims", "type": "PipelineReference" },
+          "waitOnCompletion": true
+        }
+      },
+      {
+        "name": "Load_Staffing_Parallel",
+        "type": "ExecutePipeline",
+        "dependsOn": [
+          { "activity": "Load_Patients_and_Providers", "dependencyConditions": ["Succeeded"] }
+        ],
+        "typeProperties": {
+          "pipeline": { "referenceName": "PL_Ingest_Staffing", "type": "PipelineReference" },
+          "waitOnCompletion": true
+        }
+      },
+      {
+        "name": "Wait_For_All_Facts",
+        "type": "Wait",
+        "dependsOn": [
+          { "activity": "Load_Claims_Parallel",   "dependencyConditions": ["Succeeded"] },
+          { "activity": "Load_Staffing_Parallel", "dependencyConditions": ["Succeeded"] }
+        ],
+        "typeProperties": { "waitTimeInSeconds": 5 }
+      },
+      {
+        "name": "Trigger_PowerBI_Full_Refresh",
+        "type": "WebActivity",
+        "dependsOn": [
+          { "activity": "Wait_For_All_Facts", "dependencyConditions": ["Succeeded"] }
+        ],
+        "typeProperties": {
+          "url": "https://api.powerbi.com/v1.0/myorg/groups/{workspace_id}/datasets/{dataset_id}/refreshes",
+          "method": "POST",
+          "authentication": { "type": "MSI", "resource": "https://analysis.windows.net/powerbi/api" },
+          "body": { "notifyOption": "MailOnFailure" }
+        }
+      },
+      {
+        "name": "Log_Master_Pipeline_Success",
+        "type": "SqlServerStoredProcedure",
+        "dependsOn": [
+          { "activity": "Trigger_PowerBI_Full_Refresh", "dependencyConditions": ["Succeeded"] }
+        ],
+        "typeProperties": {
+          "storedProcedureName": "[dbo].[usp_Log_PipelineRun]",
+          "storedProcedureParameters": {
+            "pipeline_name": { "value": "PL_Master_HealthcareRefresh", "type": "String" },
+            "run_id":        { "value": "@pipeline().RunId",            "type": "String" },
+            "status":        { "value": "Success",                      "type": "String" },
+            "rows_loaded":   { "value": 0,                              "type": "Int32"  }
+          }
+        },
+        "linkedServiceName": { "referenceName": "LS_SQLServer_HealthcareDB", "type": "LinkedServiceReference" }
+      }
+    ],
+    "triggers": [
+      {
+        "name": "TR_Daily_2AM_EST",
+        "type": "ScheduleTrigger",
+        "typeProperties": {
+          "recurrence": {
+            "frequency": "Day",
+            "interval": 1,
+            "startTime": "2024-01-01T07:00:00Z",
+            "timeZone": "UTC",
+            "schedule": { "hours": [7], "minutes": [0] }
+          }
+        }
+      }
+    ],
+    "annotations": ["Healthcare", "Master", "Orchestrator"],
+    "lastPublishTime": "2024-06-01T00:00:00Z"
+  }
+}
