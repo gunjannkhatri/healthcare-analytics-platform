@@ -1,0 +1,34 @@
+# Power BI
+*.pbix
+*.pbit
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+.env
+venv/
+.venv/
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Editor
+.vscode/
+.idea/
+*.swp
+
+# Sensitive / credentials
+*.env
+config.json
+connection_strings.txt
+credentials/
+
+# Large datasets (regenerate with script)
+datasets/*.csv
+
+# Screenshots (add manually)
+screenshots/
